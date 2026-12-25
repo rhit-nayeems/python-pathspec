@@ -71,6 +71,7 @@ Bug fixes:
 - `Pull #194`_: Escape a leading ':', '.' or '=' in gitignore bracket expressions.
 - `Issue #196`_: Hyperscan backend misses matches with hyperscan 0.7.23–0.9.1 (Vectorscan 5.4.12 bug).
 - `Pull #197`_: Skip inactive compiled expressions in `RegexPattern.match_file()`.
+- A `**/` directly after literal text (e.g., `foo**/bar`) now also matches `foobar` and `foo/x/bar` in `GitIgnoreSpec`, matching Git.
 
 Improvements:
 

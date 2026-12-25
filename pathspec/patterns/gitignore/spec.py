@@ -9,6 +9,7 @@ fully replicate Git's handling.
 .. _`gitignore`: https://git-scm.com/docs/gitignore
 """
 
+import re
 from typing import (
 	Literal,
 	Optional)  # Replaced by `X | None` in 3.10.
@@ -173,6 +174,40 @@ class GitIgnoreSpecPattern(_GitIgnoreBasePattern):
 
 		# No regular expression override, return modified pattern segments.
 		return (pattern_segs, None)
+
+	@staticmethod
+	def __find_literal_globstar(
+		pattern_segs: list[str],
+		is_dir_pattern: bool,
+	) -> Optional[int]:
+		"""
+		Find a segment made of literal text and trailing double-asterisks (e.g.,
+		"foo**" in "foo**/bar"), if that is the first glob in the pattern and it is
+		not at the end of the pattern.
+
+		*pattern_segs* (:class:`list` of :class:`str`) contains the normalized
+		pattern segments.
+
+		*is_dir_pattern* (:class:`bool`) is whether the pattern is a directory
+		pattern (i.e., ends with a slash '/').
+
+		Returns the index of the segment (:class:`int`); otherwise, :data:`None`.
+		"""
+		for i, seg in enumerate(pattern_segs[:-1]):
+			literal = seg.rstrip('*')
+			if any(char in literal for char in '*?[\\'):
+				return None
+			elif literal != seg:
+				if (
+					not literal
+					or not seg.endswith('**')
+					or (is_dir_pattern and i + 2 == len(pattern_segs))
+				):
+					return None
+
+				return i
+
+		return None
 
 	@override
 	@classmethod
@@ -400,13 +435,41 @@ class GitIgnoreSpecPattern(_GitIgnoreBasePattern):
 		out_parts = []
 		need_slash = False
 		end = len(pattern_segs) - 1
+		after_literal_globstar = False
+		literal_globstar_index = cls.__find_literal_globstar(
+			pattern_segs, is_dir_pattern,
+		)
 		for i, seg in enumerate(pattern_segs):
 			if i < end and seg != '**\\':
 				# Remove a backslash escape that was paired with a slash (`\/`). Except
 				# `**\` which needs to be special-cased.
 				seg = _strip_ending_escape(seg)
 
-			if seg == '**':
+			if i == literal_globstar_index:
+				# EDGE CASE: Git matches a first glob of "**/" after literal text like a
+				# leading "**/", so "foo**/bar" matches "foobar", "foox/bar", and
+				# "foo/x/bar".
+				if i == 0:
+					out_parts.append('^')
+
+				if need_slash:
+					out_parts.append('/')
+
+				out_parts.append(f"{re.escape(seg.rstrip('*'))}(?s:.*/)?")
+				after_literal_globstar = True
+				need_slash = False
+
+			elif after_literal_globstar and seg in ('*', '**'):
+				# The segment can be empty here: both "foo**/*" and "foo**/**" match
+				# "foo". An inner "**" adds nothing to the preceding "foo**/".
+				if seg == '*' or i == end:
+					after_literal_globstar = False
+					out_parts.append('[^/]*')
+					if i == end:
+						out_parts.append(_DIR_MARK_OPT)
+					need_slash = True
+
+			elif seg == '**':
 				if i == 0:
 					# A normalized pattern beginning with double-asterisks ('**') will
 					# match any leading path segments.
@@ -431,6 +494,7 @@ class GitIgnoreSpecPattern(_GitIgnoreBasePattern):
 
 			else:
 				# Match path segment.
+				after_literal_globstar = False
 				if i == 0:
 					# Anchor to root directory.
 					out_parts.append('^')

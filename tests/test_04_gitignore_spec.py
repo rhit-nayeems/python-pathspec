@@ -1197,9 +1197,72 @@ class GitIgnoreSpecPatternIssue93Test(TestCase):
 		"""
 		pattern = GitIgnoreSpecPattern('foo**/bar')
 		self.assertIs(pattern.include, True)
-		self.assertEqual(pattern.regex.pattern, f'^foo[^/]*/bar{_DIR_MARK_OPT}')
-		self.assertFalse(pattern.match_file('foobar'))
+		self.assertEqual(pattern.regex.pattern, f'^foo(?s:.*/)?bar{_DIR_MARK_OPT}')
+		self.assertTrue(pattern.match_file('foobar'))
 		self.assertTrue(pattern.match_file('foosrodah/bar'))
+
+	def test_a_3_literal_globstar(self):
+		"""
+		Test patterns where the first glob is a double-asterisk after literal text.
+
+		The expected results were confirmed with `git check-ignore` (v2.43.0).
+		"""
+		for raw_pattern, matches, others in [
+			(
+				'foo**/bar',
+				['foobar', 'foo/bar', 'foox/bar', 'foo/x/bar', 'foox/y/bar'],
+				['fo/bar', 'xfoo/bar', 'x/foo/bar', 'foobarx', 'foo/xbar'],
+			),
+			(
+				'/foo***/bar',
+				['foobar', 'foo/bar', 'foox/bar', 'foo/x/bar', 'foox/y/bar'],
+				['x/foo/bar'],
+			),
+			(
+				'x/foo**/bar',
+				['x/foobar', 'x/foo/bar', 'x/foo/y/bar'],
+				['foo/bar'],
+			),
+			(
+				'foo**/*',
+				['foo', 'foox', 'foo/x', 'foo/x/y'],
+				['fo', 'x/foo'],
+			),
+			(
+				'foo**/**',
+				['foo', 'foox', 'foo/x', 'foo/x/y'],
+				['fo', 'x/foo'],
+			),
+			(
+				'foo**/**/bar',
+				['foobar', 'foo/bar', 'foox/bar', 'foo/x/bar'],
+				['x/foo/bar'],
+			),
+			(
+				'foo**/bar/',
+				['foobar/x', 'foox/y/bar/x'],
+				['foobar', 'foo/bar'],
+			),
+			# The literal text must not contain another glob or an escape.
+			(
+				'*foo**/bar',
+				['foo/bar', 'xfoo/bar', 'foox/bar'],
+				['foobar', 'foo/x/bar'],
+			),
+			(
+				'f\\oo**/bar',
+				['foo/bar', 'foox/bar'],
+				['foobar', 'foox/y/bar'],
+			),
+		]:
+			pattern = GitIgnoreSpecPattern(raw_pattern)
+			for path in matches:
+				with self.subTest(p=raw_pattern, path=path):
+					self.assertTrue(pattern.match_file(path))
+
+			for path in others:
+				with self.subTest(p=raw_pattern, path=path):
+					self.assertFalse(pattern.match_file(path))
 
 	def test_b_1_single(self):
 		"""
